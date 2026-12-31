@@ -48,6 +48,10 @@ static void init_tcg()
     stcg.stw = __stw_mmu;
     stcg.stl = __stl_mmu;
     stcg.stq = __stq_mmu;
+#if defined(TARGET_PROTO_ARM_M) && defined(HOST_I386) && HOST_LONG_BITS == 64
+    stcg.try_exit_cpu_loop = (TCGArg)HELPER(try_exit_cpu_loop);
+    stcg.exception_index_offset = offsetof(CPUState, exception_index);
+#endif
     tcg_attach(&stcg);
     set_temp_buf_offset(offsetof(CPUState, temp_buf));
     int i;

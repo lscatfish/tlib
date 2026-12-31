@@ -73,8 +73,12 @@ static inline void gen_block_header(TranslationBlock *tb)
     TCGv_i32 flag;
     exit_no_hook_label = gen_new_label();
     TCGv_ptr tb_pointer = tcg_const_ptr((tcg_target_long)tb);
-    flag = tcg_temp_local_new_i32();
-    gen_helper_prepare_block_for_execution(flag, tb_pointer);
+    flag = tcg_temp_new_i32();
+    if(cpu->block_begin_hook_present) {
+        gen_helper_prepare_block_for_execution(flag, tb_pointer);
+    } else {
+        gen_helper_prepare_and_declare_block(flag, cpu_env, tb_pointer);
+    }
     tcg_temp_free_ptr(tb_pointer);
     tcg_gen_brcondi_i32(TCG_COND_NE, flag, 0, exit_no_hook_label);
     tcg_temp_free_i32(flag);
@@ -85,9 +89,8 @@ static inline void gen_block_header(TranslationBlock *tb)
         block_header_interrupted_label = gen_new_label();
         tcg_gen_brcondi_i32(TCG_COND_EQ, result, 0, block_header_interrupted_label);
         tcg_temp_free_i32(result);
+        gen_declare_instructions_count(tb);
     }
-
-    gen_declare_instructions_count(tb);
 
     //  It's important that the arch_action occurs after all other actions in the header are generated
     //  PMU counters in Arm depend on it

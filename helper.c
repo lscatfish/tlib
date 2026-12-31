@@ -54,7 +54,7 @@ void HELPER(invalidate_dirty_addresses_shared)(CPUState *env)
 
 //  verify if there are instructions left to execute, update instructions count
 //  and trim the block and exit to the main loop if necessary
-uint32_t HELPER(prepare_block_for_execution)(void *tb)
+static inline uint32_t prepare_block(CPUState *cpu, void *tb)
 {
     cpu->current_tb = (TranslationBlock *)tb;
 
@@ -86,6 +86,21 @@ uint32_t HELPER(prepare_block_for_execution)(void *tb)
         cpu->tb_restart_request = 1;
     }
     return cpu->tb_restart_request;
+}
+
+uint32_t HELPER(prepare_block_for_execution)(void *tb)
+{
+    return prepare_block(cpu, tb);
+}
+
+uint32_t HELPER(prepare_and_declare_block)(CPUState *cpu, void *tb)
+{
+    // 无入口钩子时，块头检查通过即能登记本块指令数。遇异常仍按实际执行位置修正。
+    uint32_t status = prepare_block(cpu, tb);
+    if(!status) {
+        cpu->instructions_count_declaration = ((TranslationBlock *)tb)->icount;
+    }
+    return status;
 }
 
 uint32_t HELPER(block_begin_event)()

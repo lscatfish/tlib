@@ -586,6 +586,8 @@ typedef struct tcg_t {
     void *stl;
     void *stq;
     DisasContextBase *disas_context;
+    TCGArg try_exit_cpu_loop;
+    int exception_index_offset;
 } tcg_t;
 
 extern tcg_t *tcg;

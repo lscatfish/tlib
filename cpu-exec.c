@@ -407,8 +407,7 @@ int cpu_exec(CPUState *env)
                     env->exit_request = 1;
                 }
                 if(unlikely(env->exit_request)) {
-                    env->exception_index = EXCP_INTERRUPT;
-                    cpu_loop_exit_without_hook(env);
+                    goto return_interrupt;
                 }
                 if(unlikely(env->tb_restart_request)) {
                     env->tb_restart_request = 0;
@@ -459,9 +458,7 @@ int cpu_exec(CPUState *env)
                         tb = (TranslationBlock *)(uintptr_t)(next_tb & ~3);
                         /* Restore PC.  */
                         cpu_pc_from_tb(env, tb);
-                        next_tb = 0;
-                        env->exception_index = EXCP_INTERRUPT;
-                        cpu_loop_exit_without_hook(env);
+                        goto return_interrupt;
                     }
                 }
                 env->current_tb = NULL;
@@ -475,6 +472,15 @@ int cpu_exec(CPUState *env)
         }
     } /* for(;;) */
 
+    goto done;
+
+return_interrupt:
+    // 同一栈帧的正常退出直接清理，保留异常、断点和回调的跨帧跳转。
+    env->exception_index = EXCP_INTERRUPT;
+    env->current_tb = NULL;
+    unlock_dangling_locks(env);
+    ret = EXCP_INTERRUPT;
+done:
     cpu_exec_epilogue(env);
 
     return ret;

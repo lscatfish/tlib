@@ -1313,6 +1313,15 @@ static void temp_save(TCGContext *s, int temp, TCGRegSet allocated_regs)
                 ts->val_type = TEMP_VAL_MEM;
                 break;
             case TEMP_VAL_CONST:
+#if defined(TCG_TARGET_I386) && TCG_TARGET_REG_BITS == 64
+                // x86-64 可以把 32 位立即数直接写回已有槽位，不需要先分配临时寄存器。
+                if(ts->type == TCG_TYPE_I32 && ts->mem_allocated) {
+                    tcg_out_modrm_offset(s, OPC_MOVL_EvIz, 0, ts->mem_reg, ts->mem_offset);
+                    tcg_out32(s, (uint32_t)ts->val);
+                    ts->val_type = TEMP_VAL_MEM;
+                    break;
+                }
+#endif
                 reg = tcg_reg_alloc(s, tcg_target_available_regs[ts->type], allocated_regs);
                 if(!ts->mem_allocated) {
                     temp_allocate_frame(s, temp);

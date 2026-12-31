@@ -31,14 +31,20 @@ static const int tcg_target_reg_alloc_order[] = {
     TCG_REG_R13,
     TCG_REG_R14,
     TCG_REG_R15,
+#if defined(_WIN64)
+    TCG_REG_RSI,
+    TCG_REG_RDI,
+#endif
     TCG_REG_R10,
     TCG_REG_R11,
     TCG_REG_R9,
     TCG_REG_R8,
     TCG_REG_RCX,
     TCG_REG_RDX,
+#if !defined(_WIN64)
     TCG_REG_RSI,
     TCG_REG_RDI,
+#endif
     TCG_REG_RAX,
 #else
     TCG_REG_EBX,
@@ -1002,11 +1008,16 @@ static inline void tcg_out_tlb_load(TCGContext *s, int addrlo_idx, int mem_index
     tgen_arithi(s, ARITH_AND + rexw, r0, TARGET_PAGE_MASK | ((1 << s_bits) - 1), 0);
     tgen_arithi(s, ARITH_AND + rexw, r1, (CPU_TLB_SIZE - 1) << CPU_TLB_ENTRY_BITS, 0);
 
+#if TCG_TARGET_REG_BITS == 64 && TARGET_LONG_BITS == 32
+    // 直接用基址和表内偏移寻址，命中时的加数仍在同一条目中。
+    tcg_out_modrm_sib_offset(s, OPC_CMP_GvEv, r0, TCG_AREG0, r1, 0, tlb_table_n_0[mem_index] + which);
+#else
     tcg_out_modrm_sib_offset(s, OPC_LEA + P_REXW, r1, TCG_AREG0, r1, 0,
                              /* offsetof(CPUState, tlb_table[mem_index][0]) */ tlb_table_n_0[mem_index] + which);
 
     /* cmp 0(r1), r0 */
     tcg_out_modrm_offset(s, OPC_CMP_GvEv + rexw, r0, r1, 0);
+#endif
 
     tcg_out_mov(s, type, r0, addrlo);
 
@@ -1028,8 +1039,13 @@ static inline void tcg_out_tlb_load(TCGContext *s, int addrlo_idx, int mem_index
     /* TLB Hit.  */
 
     /* add addend(r1), r0 */
+#if TCG_TARGET_REG_BITS == 64 && TARGET_LONG_BITS == 32
+    tcg_out_modrm_sib_offset(s, OPC_ADD_GvEv + P_REXW, r0, TCG_AREG0, r1, 0,
+                             tlb_table_n_0[mem_index] + tlb_entry_addend);
+#else
     tcg_out_modrm_offset(s, OPC_ADD_GvEv + P_REXW, r0, r1,
                          /*offsetof(CPUTLBEntry, addend)*/ tlb_entry_addend - which);
+#endif
 }
 
 static void tcg_out_qemu_ld_direct(TCGContext *s, int datalo, int datahi, int base, tcg_target_long ofs, int sizeop)
@@ -1442,6 +1458,19 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, const TCGArg *args, 
             break;
         case INDEX_op_call:
             if(const_args[0]) {
+#if TCG_TARGET_REG_BITS == 64
+                if(tcg->try_exit_cpu_loop && args[0] == tcg->try_exit_cpu_loop) {
+                    /* 写后无异常时略过调用。异常仍由原助手通过 GETPC 恢复客体位置。 */
+                    tcg_out_modrm_offset(s, OPC_ARITH_EvIb, ARITH_CMP, tcg_target_call_iarg_regs[0],
+                                         tcg->exception_index_offset);
+                    tcg_out8(s, 0);
+                    tcg_out8(s, OPC_JCC_short + JCC_JS);
+                    uint8_t *skip = s->code_ptr++;
+                    tcg_out_calli(s, args[0]);
+                    *skip = s->code_ptr - skip - 1;
+                    break;
+                }
+#endif
                 tcg_out_calli(s, args[0]);
             } else {
                 /* call *reg */
