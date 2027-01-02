@@ -289,12 +289,137 @@ void cpu_exec_epilogue(CPUState *env);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wclobbered"
 #endif
-int cpu_exec(CPUState *env)
+// 让常规块分派不必在 setjmp 所在栈帧保存中间量。
+static __attribute__((noinline)) bool dt_run_blocks(CPUState *env)
 {
-    int ret, interrupt_request;
+    int interrupt_request;
     TranslationBlock *tb;
     uint8_t *tc_ptr;
     uintptr_t next_tb;
+    next_tb = 0; /* force lookup of first TB */
+    for(;;) {
+        cpu_sync_instructions_count(env);
+
+        interrupt_request = env->interrupt_request;
+        if(unlikely(interrupt_request)) {
+            if(is_interrupt_pending(env, CPU_INTERRUPT_DEBUG)) {
+                clear_interrupt_pending(env, CPU_INTERRUPT_DEBUG);
+                env->exception_index = EXCP_DEBUG;
+                cpu_loop_exit_without_hook(env);
+            }
+            if(process_interrupt(interrupt_request, env)) {
+                next_tb = 0;
+            }
+            if(env->exception_index == EXCP_DEBUG || env->exception_index == EXCP_WFI) {
+                cpu_loop_exit_without_hook(env);
+            }
+            env->exception_index = -1;
+            /* Don't use the cached interrupt_request value,
+               do_interrupt may have updated the EXITTB flag. */
+            if(is_interrupt_pending(env, CPU_INTERRUPT_EXITTB)) {
+                clear_interrupt_pending(env, CPU_INTERRUPT_EXITTB);
+                /* ensure that no TB jump will be modified as
+                   the program flow was changed */
+                next_tb = 0;
+            }
+        }
+
+#ifdef TARGET_PROTO_ARM_M
+        if(unlikely(env->v7m.can_do_exception_return)) {
+            env->v7m.can_do_exception_return = 0;
+            if(in_handler_mode(env) && env->regs[15] >= ARM_M_EXC_RETURN_MIN) {
+                do_v7m_exception_exit(env);
+                next_tb = 0;
+                if(automatic_sleep_after_interrupt(env)) {
+                    env->exit_request = true;
+                }
+                /* Re-run interrupt arbitration after restoring the
+                 * preempted execution state. */
+                continue;
+            } else if(env->v7m.has_trustzone && env->regs[15] >= ARM_M_FNC_RETURN_MIN) {
+                do_v7m_secure_return(env);
+                next_tb = 0;
+                continue;
+            }
+        }
+#endif
+        if(unlikely(env->mmu_fault)) {
+            env->exception_index = MMU_EXTERNAL_FAULT;
+            cpu_loop_exit_without_hook(env);
+        }
+
+        if(unlikely(env->exception_index != -1)) {
+            cpu_loop_exit_without_hook(env);
+        }
+        if(cpu->instructions_count_value == cpu->instructions_count_limit) {
+            env->exit_request = 1;
+        }
+        if(unlikely(env->exit_request)) {
+            return true;
+        }
+        if(unlikely(env->tb_restart_request)) {
+            env->tb_restart_request = 0;
+            // 块头预算不足或失效时已经退出翻译代码，直接重进外层循环。
+            env->current_tb = NULL;
+            return false;
+        }
+
+        tb = tb_find_fast(env);
+        if(unlikely(env->exception_index != -1)) {
+            /* A bus error while reading instructions can raise a
+             * synchronous exception during translation. Do not execute
+             * or cache the block generated from the bus read's
+             * placeholder return value. */
+            tb_phys_invalidate(tb, -1);
+            cpu_loop_exit_without_hook(env);
+        }
+        /* Note: we do it here to avoid a gcc bug on Mac OS X when
+           doing it in tb_find_slow */
+        if(tb_invalidated_flag) {
+            /* as some TB could have been invalidated because
+               of memory exceptions while generating the code, we
+               must recompute the hash index here */
+            next_tb = 0;
+            tb_invalidated_flag = 0;
+        }
+        /* see if we can patch the calling TB. When the TB
+           spans two pages, we cannot safely do a direct
+           jump.
+           We do not chain blocks if the chaining is explicitly disabled or if
+           there is a hook registered for the block footer. */
+
+        if(!env->chaining_disabled && !env->block_finished_hook_present && next_tb != 0 && tb->page_addr[1] == -1) {
+            tb_add_jump((TranslationBlock *)(next_tb & ~3), next_tb & 3, tb);
+        }
+
+        /* cpu_interrupt might be called while translating the
+           TB, but before it is linked into a potentially
+           infinite loop and becomes env->current_tb. Avoid
+           starting execution if there is a pending interrupt. */
+        env->current_tb = tb;
+        asm volatile("" ::: "memory");
+        if(likely(!env->exit_request)) {
+            tc_ptr = (uint8_t *)rw_ptr_to_rx(tb->tc_ptr);
+            /* execute the generated code */
+            next_tb = tcg_tb_exec(env, tc_ptr);
+            /* Flush the list after every unchained block */
+            flush_dirty_addresses_list();
+            if((next_tb & 3) == EXIT_TB_FORCE) {
+                tb = (TranslationBlock *)(uintptr_t)(next_tb & ~3);
+                /* Restore PC.  */
+                cpu_pc_from_tb(env, tb);
+                return true;
+            }
+        }
+        env->current_tb = NULL;
+        /* reset soft MMU for next block (it can currently
+           only be set by a memory fault) */
+    } /* for(;;) */
+}
+
+int cpu_exec(CPUState *env)
+{
+    int ret;
 
 #ifdef TARGET_PROTO_ARM_M
     if(env->v7m.locked_up &&
@@ -348,125 +473,7 @@ int cpu_exec(CPUState *env)
                 }
             }
 
-            next_tb = 0; /* force lookup of first TB */
-            for(;;) {
-                cpu_sync_instructions_count(env);
-
-                interrupt_request = env->interrupt_request;
-                if(unlikely(interrupt_request)) {
-                    if(is_interrupt_pending(env, CPU_INTERRUPT_DEBUG)) {
-                        clear_interrupt_pending(env, CPU_INTERRUPT_DEBUG);
-                        env->exception_index = EXCP_DEBUG;
-                        cpu_loop_exit_without_hook(env);
-                    }
-                    if(process_interrupt(interrupt_request, env)) {
-                        next_tb = 0;
-                    }
-                    if(env->exception_index == EXCP_DEBUG || env->exception_index == EXCP_WFI) {
-                        cpu_loop_exit_without_hook(env);
-                    }
-                    env->exception_index = -1;
-                    /* Don't use the cached interrupt_request value,
-                       do_interrupt may have updated the EXITTB flag. */
-                    if(is_interrupt_pending(env, CPU_INTERRUPT_EXITTB)) {
-                        clear_interrupt_pending(env, CPU_INTERRUPT_EXITTB);
-                        /* ensure that no TB jump will be modified as
-                           the program flow was changed */
-                        next_tb = 0;
-                    }
-                }
-
-#ifdef TARGET_PROTO_ARM_M
-                if(unlikely(env->v7m.can_do_exception_return)) {
-                    env->v7m.can_do_exception_return = 0;
-                    if(in_handler_mode(env) && env->regs[15] >= ARM_M_EXC_RETURN_MIN) {
-                        do_v7m_exception_exit(env);
-                        next_tb = 0;
-                        if(automatic_sleep_after_interrupt(env)) {
-                            env->exit_request = true;
-                        }
-                        /* Re-run interrupt arbitration after restoring the
-                         * preempted execution state. */
-                        continue;
-                    } else if(env->v7m.has_trustzone && env->regs[15] >= ARM_M_FNC_RETURN_MIN) {
-                        do_v7m_secure_return(env);
-                        next_tb = 0;
-                        continue;
-                    }
-                }
-#endif
-                if(unlikely(env->mmu_fault)) {
-                    env->exception_index = MMU_EXTERNAL_FAULT;
-                    cpu_loop_exit_without_hook(env);
-                }
-
-                if(unlikely(env->exception_index != -1)) {
-                    cpu_loop_exit_without_hook(env);
-                }
-                if(cpu->instructions_count_value == cpu->instructions_count_limit) {
-                    env->exit_request = 1;
-                }
-                if(unlikely(env->exit_request)) {
-                    goto return_interrupt;
-                }
-                if(unlikely(env->tb_restart_request)) {
-                    env->tb_restart_request = 0;
-                    // 块头预算不足或失效时已经退出翻译代码，直接重进外层循环。
-                    env->current_tb = NULL;
-                    break;
-                }
-
-                tb = tb_find_fast(env);
-                if(unlikely(env->exception_index != -1)) {
-                    /* A bus error while reading instructions can raise a
-                     * synchronous exception during translation. Do not execute
-                     * or cache the block generated from the bus read's
-                     * placeholder return value. */
-                    tb_phys_invalidate(tb, -1);
-                    cpu_loop_exit_without_hook(env);
-                }
-                /* Note: we do it here to avoid a gcc bug on Mac OS X when
-                   doing it in tb_find_slow */
-                if(tb_invalidated_flag) {
-                    /* as some TB could have been invalidated because
-                       of memory exceptions while generating the code, we
-                       must recompute the hash index here */
-                    next_tb = 0;
-                    tb_invalidated_flag = 0;
-                }
-                /* see if we can patch the calling TB. When the TB
-                   spans two pages, we cannot safely do a direct
-                   jump.
-                   We do not chain blocks if the chaining is explicitly disabled or if
-                   there is a hook registered for the block footer. */
-
-                if(!env->chaining_disabled && !env->block_finished_hook_present && next_tb != 0 && tb->page_addr[1] == -1) {
-                    tb_add_jump((TranslationBlock *)(next_tb & ~3), next_tb & 3, tb);
-                }
-
-                /* cpu_interrupt might be called while translating the
-                   TB, but before it is linked into a potentially
-                   infinite loop and becomes env->current_tb. Avoid
-                   starting execution if there is a pending interrupt. */
-                env->current_tb = tb;
-                asm volatile("" ::: "memory");
-                if(likely(!env->exit_request)) {
-                    tc_ptr = (uint8_t *)rw_ptr_to_rx(tb->tc_ptr);
-                    /* execute the generated code */
-                    next_tb = tcg_tb_exec(env, tc_ptr);
-                    /* Flush the list after every unchained block */
-                    flush_dirty_addresses_list();
-                    if((next_tb & 3) == EXIT_TB_FORCE) {
-                        tb = (TranslationBlock *)(uintptr_t)(next_tb & ~3);
-                        /* Restore PC.  */
-                        cpu_pc_from_tb(env, tb);
-                        goto return_interrupt;
-                    }
-                }
-                env->current_tb = NULL;
-                /* reset soft MMU for next block (it can currently
-                   only be set by a memory fault) */
-            } /* for(;;) */
+            if(dt_run_blocks(env)) goto return_interrupt;
         } else {
             /* Reload env after longjmp - the compiler may have smashed all
              * local variables as longjmp is marked 'noreturn'. */
