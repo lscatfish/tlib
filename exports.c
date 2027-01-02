@@ -18,9 +18,6 @@
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-uint64_t dt_bins[4][32], dt_ticks, dt_io[4], dt_insn, dt_calls;
 #include "cpu.h"
 #include "cpu-all.h"
 #include "tcg.h"
@@ -371,7 +368,6 @@ int32_t tlib_execute(uint32_t max_insns)
     if(cpu->instructions_count_value != 0) {
         tlib_abortf("Tried to execute cpu without reading executed instructions count first.");
     }
-    uint64_t start_dt = __builtin_ia32_rdtsc();
     cpu->instructions_count_limit = max_insns;
 
     uint32_t local_counter = 0;
@@ -394,16 +390,6 @@ int32_t tlib_execute(uint32_t max_insns)
     //  as this is might be accessed after calling `tlib_execute`
     //  to read the progress
     cpu->instructions_count_value = local_counter;
-    dt_ticks += __builtin_ia32_rdtsc() - start_dt;
-    dt_insn += local_counter;
-    if((++dt_calls % 16384) == 0 && getenv("DT_BINS")) {
-        FILE *fp = fopen(getenv("DT_BINS"), "w");
-        if(fp) {
-            fprintf(fp, "%llu %llu %llu %llu %llu %llu %llu\n", dt_calls, dt_insn, dt_ticks, dt_io[0], dt_io[1], dt_io[2], dt_io[3]);
-            for(int n=0; n<32; n++) if(dt_bins[0][n] || dt_bins[1][n]) fprintf(fp, "%08x %llu %llu %llu %llu\n", (unsigned)n<<27,dt_bins[0][n],dt_bins[1][n],dt_bins[2][n],dt_bins[3][n]);
-            fclose(fp);
-        }
-    }
 
     return result;
 }
