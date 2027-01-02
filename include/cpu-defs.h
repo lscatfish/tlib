@@ -97,7 +97,11 @@ typedef uint64_t target_ulong __attribute__((aligned(TARGET_LONG_ALIGNMENT)));
 #define MMU_EXTERNAL_FAULT  0x10006 /* cpu should exit to process the external mmu handler */
 #define EXCP_LOCKUP         0x10007 /* ARM M-profile Lockup state entered */
 
+#ifdef TARGET_PROTO_ARM_M
+#define TB_JMP_CACHE_BITS 16
+#else
 #define TB_JMP_CACHE_BITS 12
+#endif
 #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
 
 #define DEFAULT_EXTERNAL_MMU_RANGE_COUNT 16

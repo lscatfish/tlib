@@ -96,6 +96,17 @@ uint32_t HELPER(prepare_block_for_execution)(void *tb)
 uint32_t HELPER(prepare_and_declare_block)(CPUState *cpu, void *tb)
 {
     // 无入口钩子时，块头检查通过即能登记本块指令数。遇异常仍按实际执行位置修正。
+    // 热路径不进入会调用失效处理的栈帧；慢路径仍由同一套检查负责。
+    TranslationBlock *block = tb;
+    uint32_t executed = cpu->instructions_count_value + cpu->instructions_count_declaration;
+    if(likely(cpu->exception_index < 0 && !cpu->exit_request && !cpu->tb_restart_request && !block->dirty_flag &&
+              executed < cpu->instructions_count_limit && block->icount <= cpu->instructions_count_limit - executed)) {
+        cpu->current_tb = block;
+        cpu->instructions_count_total_value += cpu->instructions_count_declaration;
+        cpu->instructions_count_value = executed;
+        cpu->instructions_count_declaration = block->icount;
+        return 0;
+    }
     uint32_t status = prepare_block(cpu, tb);
     if(!status) {
         cpu->instructions_count_declaration = ((TranslationBlock *)tb)->icount;

@@ -411,7 +411,9 @@ int cpu_exec(CPUState *env)
                 }
                 if(unlikely(env->tb_restart_request)) {
                     env->tb_restart_request = 0;
-                    cpu_loop_exit_without_hook(env);
+                    // 块头预算不足或失效时已经退出翻译代码，直接重进外层循环。
+                    env->current_tb = NULL;
+                    break;
                 }
 
                 tb = tb_find_fast(env);
