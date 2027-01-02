@@ -27,8 +27,6 @@
 #include "cpu.h"
 
 extern void *global_retaddr;
-extern uint64_t dt_io[4];
-extern void dt_record(uint32_t, unsigned, uint64_t);
 
 #define DATA_SIZE (1 << SHIFT)
 
@@ -87,7 +85,6 @@ static inline DATA_TYPE glue(io_read, SUFFIX)(target_phys_addr_t physaddr, targe
     cpu->mem_io_vaddr = addr;
     uint64_t cpustate = cpu_get_state_for_memory_transaction(env, physaddr, READ_ACCESS_TYPE);
     unlock_dangling_locks(cpu);
-    uint64_t start_dt = __builtin_ia32_rdtsc();
 #if SHIFT == 0
     res = tlib_read_byte(physaddr, cpustate);
 #elif SHIFT == 1
@@ -97,7 +94,6 @@ static inline DATA_TYPE glue(io_read, SUFFIX)(target_phys_addr_t physaddr, targe
 #else
     res = tlib_read_quad_word(physaddr, cpustate);
 #endif /* SHIFT > 2 */
-    dt_record(physaddr, 0, __builtin_ia32_rdtsc() - start_dt);
     return res;
 }
 
@@ -409,7 +405,6 @@ static inline void glue(io_write, SUFFIX)(target_phys_addr_t physaddr, DATA_TYPE
     }
     /* TODO: added stuff ends */
 #endif
-    uint64_t start_dt = __builtin_ia32_rdtsc();
 #if SHIFT == 0
     tlib_write_byte(physaddr, val, cpustate);
 #elif SHIFT == 1
@@ -419,7 +414,6 @@ static inline void glue(io_write, SUFFIX)(target_phys_addr_t physaddr, DATA_TYPE
 #else
     tlib_write_quad_word(physaddr, val, cpustate);
 #endif /* SHIFT > 2 */
-    dt_record(physaddr, 1, __builtin_ia32_rdtsc() - start_dt);
 }
 
 __attribute__((always_inline)) inline void REGPARM glue(glue(__inner_st, SUFFIX), MMUSUFFIX)(target_ulong addr, DATA_TYPE val,
