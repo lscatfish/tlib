@@ -446,8 +446,10 @@ static inline void gen_logic_CC(TCGv var)
     tcg_gen_st_i32(var, cpu_env, offsetof(CPUState, ZF));
 }
 
-static inline void dt_sub_cc(TCGv dst, TCGv a, TCGv b)
+static inline void gen_sub_cc(TCGv dst, TCGv a, TCGv b)
 {
+#ifdef TARGET_PROTO_ARM_M
+    // 与 helper_sub_cc 保持相同的标志位表示。目的可能是任一源，最后再写回。
     TCGv result = tcg_temp_new_i32();
     TCGv flags = tcg_temp_new_i32();
     TCGv diff = tcg_temp_new_i32();
@@ -463,6 +465,9 @@ static inline void dt_sub_cc(TCGv dst, TCGv a, TCGv b)
     tcg_temp_free_i32(diff);
     tcg_temp_free_i32(flags);
     tcg_temp_free_i32(result);
+#else
+    gen_helper_sub_cc(dst, a, b);
+#endif
 }
 
 /* T0 += T1 + CF.  */
@@ -8541,11 +8546,11 @@ static void disas_arm_insn(CPUState *env, DisasContext *s, uint32_t insn)
                     if(s->user) {
                         goto illegal_op;
                     }
-                    dt_sub_cc(tmp, tmp, tmp2);
+                    gen_sub_cc(tmp, tmp, tmp2);
                     gen_exception_return(s, tmp);
                 } else {
                     if(set_cc) {
-                        dt_sub_cc(tmp, tmp, tmp2);
+                        gen_sub_cc(tmp, tmp, tmp2);
                     } else {
                         tcg_gen_sub_i32(tmp, tmp, tmp2);
                     }
@@ -8554,7 +8559,7 @@ static void disas_arm_insn(CPUState *env, DisasContext *s, uint32_t insn)
                 break;
             case 0x03:
                 if(set_cc) {
-                    dt_sub_cc(tmp, tmp2, tmp);
+                    gen_sub_cc(tmp, tmp2, tmp);
                 } else {
                     tcg_gen_sub_i32(tmp, tmp2, tmp);
                 }
@@ -8608,7 +8613,7 @@ static void disas_arm_insn(CPUState *env, DisasContext *s, uint32_t insn)
                 break;
             case 0x0a:
                 if(set_cc) {
-                    dt_sub_cc(tmp, tmp, tmp2);
+                    gen_sub_cc(tmp, tmp, tmp2);
                 }
                 tcg_temp_free_i32(tmp);
                 break;
@@ -9493,14 +9498,14 @@ static int gen_thumb2_data_op(DisasContext *s, int op, int conds, uint32_t shift
             break;
         case 13: /* sub */
             if(conds) {
-                dt_sub_cc(t0, t0, t1);
+                gen_sub_cc(t0, t0, t1);
             } else {
                 tcg_gen_sub_i32(t0, t0, t1);
             }
             break;
         case 14: /* rsb */
             if(conds) {
-                dt_sub_cc(t0, t1, t0);
+                gen_sub_cc(t0, t1, t0);
             } else {
                 tcg_gen_sub_i32(t0, t1, t0);
             }
@@ -15728,7 +15733,7 @@ static void disas_thumb_insn(CPUState *env, DisasContext *s, uint16_t insn, uint
                     if(s->condexec_mask) {
                         tcg_gen_sub_i32(tmp, tmp, tmp2);
                     } else {
-                        dt_sub_cc(tmp, tmp, tmp2);
+                        gen_sub_cc(tmp, tmp, tmp2);
                     }
                 } else {
                     if(s->condexec_mask) {
@@ -15769,7 +15774,7 @@ static void disas_thumb_insn(CPUState *env, DisasContext *s, uint16_t insn, uint
                 tcg_gen_movi_i32(tmp2, insn & 0xff);
                 switch(op) {
                     case 1: /* cmp */
-                        dt_sub_cc(tmp, tmp, tmp2);
+                        gen_sub_cc(tmp, tmp, tmp2);
                         tcg_temp_free_i32(tmp);
                         tcg_temp_free_i32(tmp2);
                         break;
@@ -15786,7 +15791,7 @@ static void disas_thumb_insn(CPUState *env, DisasContext *s, uint16_t insn, uint
                         if(s->condexec_mask) {
                             tcg_gen_sub_i32(tmp, tmp, tmp2);
                         } else {
-                            dt_sub_cc(tmp, tmp, tmp2);
+                            gen_sub_cc(tmp, tmp, tmp2);
                         }
                         tcg_temp_free_i32(tmp2);
                         store_reg(s, rd, tmp);
@@ -15823,7 +15828,7 @@ static void disas_thumb_insn(CPUState *env, DisasContext *s, uint16_t insn, uint
                     case 1: /* cmp */
                         tmp = load_reg(s, rd);
                         tmp2 = load_reg(s, rm);
-                        dt_sub_cc(tmp, tmp, tmp2);
+                        gen_sub_cc(tmp, tmp, tmp2);
                         tcg_temp_free_i32(tmp2);
                         tcg_temp_free_i32(tmp);
                         break;
@@ -15974,11 +15979,11 @@ static void disas_thumb_insn(CPUState *env, DisasContext *s, uint16_t insn, uint
                     if(s->condexec_mask) {
                         tcg_gen_neg_i32(tmp, tmp2);
                     } else {
-                        dt_sub_cc(tmp, tmp, tmp2);
+                        gen_sub_cc(tmp, tmp, tmp2);
                     }
                     break;
                 case 0xa: /* cmp */
-                    dt_sub_cc(tmp, tmp, tmp2);
+                    gen_sub_cc(tmp, tmp, tmp2);
                     rd = 16;
                     break;
                 case 0xb: /* cmn */
