@@ -1124,6 +1124,7 @@ static void tcg_out_qemu_ld_direct(TCGContext *s, int datalo, int datahi, int ba
     }
 }
 
+extern uint64_t dt_bins[4][32];
 static void tcg_prepare_st_ld_args(TCGContext *s, TCGType type, int rexw, int r0, int r1, int addrlo)
 {
     tcg_out_mov(s, type, r1, addrlo);
@@ -1158,6 +1159,10 @@ static void tcg_out_qemu_ld(TCGContext *s, const TCGArg *args, int opc)
     TCGType type = (TCG_TARGET_REG_BITS == 64 && TARGET_LONG_BITS == 64) ? TCG_TYPE_I64 : TCG_TYPE_I32;
     int rexw = (TCG_TARGET_REG_BITS == 64 && TARGET_LONG_BITS == 64) ? P_REXW : 0;
 
+    tcg_out_mov(s, TCG_TYPE_I32, r1, args[addrlo_idx]);
+    tcg_out_shifti(s, SHIFT_SHR, r1, 27);
+    tcg_out_movi(s, TCG_TYPE_PTR, r0, (uintptr_t)&dt_bins[0][0]);
+    tcg_out_modrm_sib_offset(s, OPC_GRP5 + P_REXW, EXT5_INC_Ev, r0, r1, 3, 0);
     tcg_prepare_st_ld_args(s, type, rexw, r0, r1, args[addrlo_idx]);
 
     if(likely(s->use_tlb)) {
@@ -1181,6 +1186,11 @@ static void tcg_out_qemu_ld(TCGContext *s, const TCGArg *args, int opc)
         }
     }
 
+    tcg_out_mov(s, TCG_TYPE_I32, r1, args[addrlo_idx]);
+    tcg_out_shifti(s, SHIFT_SHR, r1, 27);
+    tcg_out_movi(s, TCG_TYPE_PTR, r0, (uintptr_t)&dt_bins[2][0]);
+    tcg_out_modrm_sib_offset(s, OPC_GRP5 + P_REXW, EXT5_INC_Ev, r0, r1, 3, 0);
+    tcg_out_mov(s, type, r0, args[addrlo_idx]);
     /* XXX: move that code at the end of the TB */
     /* The first argument is already loaded with addrlo.  */
     arg_idx = 1;
@@ -1331,6 +1341,10 @@ static void tcg_out_qemu_st(TCGContext *s, const TCGArg *args, int opc)
     TCGType type = (TCG_TARGET_REG_BITS == 64 && TARGET_LONG_BITS == 64) ? TCG_TYPE_I64 : TCG_TYPE_I32;
     int rexw = (TCG_TARGET_REG_BITS == 64 && TARGET_LONG_BITS == 64) ? P_REXW : 0;
 
+    tcg_out_mov(s, TCG_TYPE_I32, r1, args[addrlo_idx]);
+    tcg_out_shifti(s, SHIFT_SHR, r1, 27);
+    tcg_out_movi(s, TCG_TYPE_PTR, r0, (uintptr_t)&dt_bins[1][0]);
+    tcg_out_modrm_sib_offset(s, OPC_GRP5 + P_REXW, EXT5_INC_Ev, r0, r1, 3, 0);
     tcg_prepare_st_ld_args(s, type, rexw, r0, r1, args[addrlo_idx]);
 
     if(likely(s->use_tlb)) {
@@ -1354,6 +1368,11 @@ static void tcg_out_qemu_st(TCGContext *s, const TCGArg *args, int opc)
         }
     }
 
+    tcg_out_mov(s, TCG_TYPE_I32, r1, args[addrlo_idx]);
+    tcg_out_shifti(s, SHIFT_SHR, r1, 27);
+    tcg_out_movi(s, TCG_TYPE_PTR, r0, (uintptr_t)&dt_bins[3][0]);
+    tcg_out_modrm_sib_offset(s, OPC_GRP5 + P_REXW, EXT5_INC_Ev, r0, r1, 3, 0);
+    tcg_out_mov(s, type, r0, args[addrlo_idx]);
     /* XXX: move that code at the end of the TB */
     if(TCG_TARGET_REG_BITS == 64) {
         tcg_out_mov(s, (opc == 3 ? TCG_TYPE_I64 : TCG_TYPE_I32), tcg_target_call_iarg_regs[1], data_reg);
