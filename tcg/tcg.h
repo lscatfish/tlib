@@ -588,6 +588,16 @@ typedef struct tcg_t {
     DisasContextBase *disas_context;
     TCGArg try_exit_cpu_loop;
     int exception_index_offset;
+    TCGArg prepare_and_declare_block;
+    int exit_request_offset;
+    int tb_restart_request_offset;
+    int current_tb_offset;
+    int instructions_count_declaration_offset;
+    int instructions_count_value_offset;
+    int instructions_count_limit_offset;
+    int instructions_count_total_value_offset;
+    int dirty_flag_offset;
+    int icount_offset;
 } tcg_t;
 
 extern tcg_t *tcg;

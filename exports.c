@@ -51,6 +51,16 @@ static void init_tcg()
 #if defined(TARGET_PROTO_ARM_M) && defined(HOST_I386) && HOST_LONG_BITS == 64
     stcg.try_exit_cpu_loop = (TCGArg)HELPER(try_exit_cpu_loop);
     stcg.exception_index_offset = offsetof(CPUState, exception_index);
+    stcg.prepare_and_declare_block = (TCGArg)HELPER(prepare_and_declare_block);
+    stcg.exit_request_offset = offsetof(CPUState, exit_request);
+    stcg.tb_restart_request_offset = offsetof(CPUState, tb_restart_request);
+    stcg.current_tb_offset = offsetof(CPUState, current_tb);
+    stcg.instructions_count_declaration_offset = offsetof(CPUState, instructions_count_declaration);
+    stcg.instructions_count_value_offset = offsetof(CPUState, instructions_count_value);
+    stcg.instructions_count_limit_offset = offsetof(CPUState, instructions_count_limit);
+    stcg.instructions_count_total_value_offset = offsetof(CPUState, instructions_count_total_value);
+    stcg.dirty_flag_offset = offsetof(TranslationBlock, dirty_flag);
+    stcg.icount_offset = offsetof(TranslationBlock, icount);
 #endif
     tcg_attach(&stcg);
     set_temp_buf_offset(offsetof(CPUState, temp_buf));

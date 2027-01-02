@@ -1424,6 +1424,58 @@ static void tcg_out_qemu_st(TCGContext *s, const TCGArg *args, int opc)
     }
 }
 
+#if TCG_TARGET_REG_BITS == 64
+// 仅使用调用者保存的临时寄存器。检查失败时两个入参与 CPU 状态均保持原样。
+static void tcg_out_block_entry(TCGContext *s)
+{
+    const int env = tcg_target_call_iarg_regs[0], tb = tcg_target_call_iarg_regs[1];
+    const int prev = TCG_REG_R8, used = TCG_REG_R9, left = TCG_REG_R10, count = TCG_REG_EAX;
+    uint8_t *slow[6];
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIb, ARITH_CMP, env, tcg->exception_index_offset);
+    tcg_out8(s, 0);
+    tcg_out8(s, OPC_JCC_short + JCC_JNS);
+    slow[0] = s->code_ptr++;
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIb, ARITH_CMP, env, tcg->exit_request_offset);
+    tcg_out8(s, 0);
+    tcg_out8(s, OPC_JCC_short + JCC_JNE);
+    slow[1] = s->code_ptr++;
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIb, ARITH_CMP, env, tcg->tb_restart_request_offset);
+    tcg_out8(s, 0);
+    tcg_out8(s, OPC_JCC_short + JCC_JNE);
+    slow[2] = s->code_ptr++;
+    tcg_out_modrm_offset(s, 0x80 /* cmp byte */, ARITH_CMP, tb, tcg->dirty_flag_offset);
+    tcg_out8(s, 0);
+    tcg_out8(s, OPC_JCC_short + JCC_JNE);
+    slow[3] = s->code_ptr++;
+
+    tcg_out_ld(s, TCG_TYPE_I32, prev, env, tcg->instructions_count_declaration_offset);
+    tcg_out_ld(s, TCG_TYPE_I32, used, env, tcg->instructions_count_value_offset);
+    tcg_out_ld(s, TCG_TYPE_I32, left, env, tcg->instructions_count_limit_offset);
+    tcg_out_ld(s, TCG_TYPE_I32, count, tb, tcg->icount_offset);
+    tgen_arithr(s, ARITH_ADD, used, prev);
+    tgen_arithr(s, ARITH_SUB, left, used);
+    tcg_out8(s, OPC_JCC_short + JCC_JBE);
+    slow[4] = s->code_ptr++;
+    tgen_arithr(s, ARITH_CMP, count, left);
+    tcg_out8(s, OPC_JCC_short + JCC_JA);
+    slow[5] = s->code_ptr++;
+
+    tcg_out_st(s, TCG_TYPE_PTR, tb, env, tcg->current_tb_offset);
+    tcg_out_modrm_offset(s, 0x01 | P_REXW /* add r/m64, r64 */, prev, env, tcg->instructions_count_total_value_offset);
+    tcg_out_st(s, TCG_TYPE_I32, used, env, tcg->instructions_count_value_offset);
+    tcg_out_st(s, TCG_TYPE_I32, count, env, tcg->instructions_count_declaration_offset);
+    tgen_arithr(s, ARITH_XOR, TCG_REG_EAX, TCG_REG_EAX);
+    tcg_out8(s, OPC_JMP_short);
+    uint8_t *done = s->code_ptr++;
+    for(int i = 0; i < 6; ++i) {
+        if(s->code_ptr - slow[i] - 1 > 127) tcg_abort();
+        *slow[i] = s->code_ptr - slow[i] - 1;
+    }
+    tcg_out_calli(s, tcg->prepare_and_declare_block);
+    *done = s->code_ptr - done - 1;
+}
+#endif
+
 static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, const TCGArg *args, const int *const_args)
 {
     int c, rexw = 0;
@@ -1459,6 +1511,10 @@ static inline void tcg_out_op(TCGContext *s, TCGOpcode opc, const TCGArg *args, 
         case INDEX_op_call:
             if(const_args[0]) {
 #if TCG_TARGET_REG_BITS == 64
+                if(tcg->prepare_and_declare_block && args[0] == tcg->prepare_and_declare_block) {
+                    tcg_out_block_entry(s);
+                    break;
+                }
                 if(tcg->try_exit_cpu_loop && args[0] == tcg->try_exit_cpu_loop) {
                     /* 写后无异常时略过调用。异常仍由原助手通过 GETPC 恢复客体位置。 */
                     tcg_out_modrm_offset(s, OPC_ARITH_EvIb, ARITH_CMP, tcg_target_call_iarg_regs[0],
