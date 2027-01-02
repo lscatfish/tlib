@@ -1019,8 +1019,6 @@ static inline void tcg_out_tlb_load(TCGContext *s, int addrlo_idx, int mem_index
     tcg_out_modrm_offset(s, OPC_CMP_GvEv + rexw, r0, r1, 0);
 #endif
 
-    tcg_out_mov(s, type, r0, addrlo);
-
     /* jne label1 */
     tcg_out8(s, OPC_JCC_short + JCC_JNE);
     label_ptr[0] = s->code_ptr;
@@ -1036,6 +1034,7 @@ static inline void tcg_out_tlb_load(TCGContext *s, int addrlo_idx, int mem_index
         s->code_ptr++;
     }
 
+    tcg_out_mov(s, type, r0, addrlo);
     /* TLB Hit.  */
 
     /* add addend(r1), r0 */
@@ -1181,6 +1180,7 @@ static void tcg_out_qemu_ld(TCGContext *s, const TCGArg *args, int opc)
         }
     }
 
+    if(likely(s->use_tlb)) tcg_out_mov(s, type, r0, args[addrlo_idx]);
     /* XXX: move that code at the end of the TB */
     /* The first argument is already loaded with addrlo.  */
     arg_idx = 1;
@@ -1354,6 +1354,7 @@ static void tcg_out_qemu_st(TCGContext *s, const TCGArg *args, int opc)
         }
     }
 
+    if(likely(s->use_tlb)) tcg_out_mov(s, type, r0, args[addrlo_idx]);
     /* XXX: move that code at the end of the TB */
     if(TCG_TARGET_REG_BITS == 64) {
         tcg_out_mov(s, (opc == 3 ? TCG_TYPE_I64 : TCG_TYPE_I32), tcg_target_call_iarg_regs[1], data_reg);
