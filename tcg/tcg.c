@@ -184,6 +184,9 @@ int gen_new_label(void)
     return idx;
 }
 
+#include <stdio.h>
+#include <stdlib.h>
+static unsigned dt_start, dt_end;
 #include "tcg-target.c"
 
 /* pool based memory allocation */
@@ -1923,7 +1926,14 @@ the_end:
 
 int tcg_gen_code(TCGContext *s, uint8_t *gen_code_buf)
 {
+    dt_start = dt_end = 0;
     tcg_gen_code_common(s, gen_code_buf);
+    static FILE *map;
+    if(!map && getenv("DT_RX_MAP")) map = fopen(getenv("DT_RX_MAP"), "w");
+    if(map) {
+        fprintf(map, "%llx %u %u %u\n", (unsigned long long)(uintptr_t)rw_ptr_to_rx(gen_code_buf), (unsigned)(s->code_ptr - gen_code_buf), dt_start, dt_end);
+        fflush(map);
+    }
 
     /* flush instruction cache */
     flush_icache_range((uintptr_t)rw_ptr_to_rx(gen_code_buf), (uintptr_t)rw_ptr_to_rx(s->code_ptr));

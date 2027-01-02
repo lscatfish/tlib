@@ -1428,6 +1428,7 @@ static void tcg_out_qemu_st(TCGContext *s, const TCGArg *args, int opc)
 // 仅使用调用者保存的临时寄存器。检查失败时两个入参与 CPU 状态均保持原样。
 static void tcg_out_block_entry(TCGContext *s)
 {
+    dt_start = s->code_ptr - s->code_buf;
     const int env = tcg_target_call_iarg_regs[0], tb = tcg_target_call_iarg_regs[1];
     const int prev = TCG_REG_R8, used = TCG_REG_R9, left = TCG_REG_R10, count = TCG_REG_EAX;
     uint8_t *slow[6];
@@ -1473,6 +1474,7 @@ static void tcg_out_block_entry(TCGContext *s)
     }
     tcg_out_calli(s, tcg->prepare_and_declare_block);
     *done = s->code_ptr - done - 1;
+    dt_end = s->code_ptr - s->code_buf;
 }
 #endif
 
